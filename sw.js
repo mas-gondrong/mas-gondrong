@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mas-gondrong-v59';
+const CACHE_NAME = 'mas-gondrong-v60';
 const urlsToCache = [
   'index.html',
   'admin.html',
