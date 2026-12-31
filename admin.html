@@ -40,11 +40,18 @@
     .btn-foto { background: #fff; color: #6f4e37; border: 1.5px dashed #b59a83; font-size: 14px; font-weight: 600; }
     .btn-foto:hover { background: #f7f3ee; }
     .foto-status { font-size: 12.5px; color: #8b7d6f; margin: 6px 0 8px; line-height: 1.4; }
+    .kat-row { display: flex; align-items: center; gap: 14px; margin: 8px 0; font-size: 14px; flex-wrap: wrap; }
+    .kat-row label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .btn-beranda { display: block; text-align: center; background: none; border: 1.5px solid #ece4da; color: #6f4e37; border-radius: 10px; padding: 9px; margin-top: 10px; text-decoration: none; font-weight: 600; font-size: 13.5px; }
+    .btn-beranda:hover { border-color: #6f4e37; }
+    .top-actions { display: flex; gap: 8px; justify-content: center; margin-bottom: 14px; flex-wrap: wrap; }
+    .btn-top { background: none; border: 1.5px solid #ece4da; color: #6f4e37; border-radius: 10px; padding: 8px 14px; font-weight: 600; font-size: 13px; text-decoration: none; cursor: pointer; font-family: inherit; width: auto; margin: 0; }
+    .btn-top:hover { border-color: #6f4e37; }
   </style>
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
-    import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+    import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, sendPasswordResetEmail, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
     import { getDatabase, ref, get, onValue, push, update, remove, set, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
 
     // === KONFIGURASI FIREBASE ===
@@ -60,6 +67,8 @@
 
     const app = initializeApp(firebaseConfig);
     const auth = getAuth(app);
+    // Sesi login bertahan di perangkat ini sampai admin menekan tombol Logout
+    setPersistence(auth, browserLocalPersistence).catch(() => {});
     const rtdb = getDatabase(app);
 
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -188,6 +197,7 @@
       const terjual = document.getElementById('p-terjual').value.trim();
       const stok = document.getElementById('p-stok').value.trim();
       const cod = document.getElementById('p-cod').checked;
+      const kategori = document.querySelector('input[name="p-kat"]:checked')?.value || 'minuman';
       const desc = document.getElementById('p-desc').value;
 
       if(!nama || !harga) {
@@ -199,22 +209,39 @@
         return;
       }
 
+      let produkKey = null;
       try {
         const produkBaru = push(ref(rtdb, "products"));
+        produkKey = produkBaru.key;
         await set(produkBaru, {
           nama: nama, harga: harga, hargaCoret: hargaCoret, rating: rating, terjual: terjual,
-          stok: stok, cod: cod, gambar: addThumbs, desc: desc, createdAt: serverTimestamp()
+          stok: stok, cod: cod, kategori: kategori, gambar: addThumbs, desc: desc, createdAt: serverTimestamp()
         });
-        // Foto ukuran penuh disimpan di node terpisah supaya etalase tetap cepat
-        await set(ref(rtdb, "productPhotos/" + produkBaru.key), addFulls);
-        alert("Produk berhasil ditambahkan!");
-        ['p-nama','p-harga','p-hargaCoret','p-rating','p-terjual','p-stok','p-desc'].forEach(id => document.getElementById(id).value = '');
-        document.getElementById('p-cod').checked = false;
-        addThumbs = []; addFulls = [];
-        renderAddChips();
       } catch (error) {
-        alert("Gagal: " + error.message + "\n\nPastikan rules RTDB mengizinkan tulis untuk admin yang login (auth != null) pada /products dan /productPhotos.");
+        alert("Gagal simpan produk: " + error.message + "\n\nCek rules: tulis /products butuh admin login (auth != null).");
+        return;
       }
+
+      // Foto ukuran penuh disimpan di node terpisah supaya etalase tetap cepat.
+      // Kalau langkah ini gagal (rules belum lengkap), produk TETAP sudah masuk etalase.
+      let fotoPenuhOk = true, fotoErr = '';
+      try {
+        await set(ref(rtdb, "productPhotos/" + produkKey), addFulls);
+      } catch (error) {
+        fotoPenuhOk = false;
+        fotoErr = error?.message || 'PERMISSION_DENIED';
+        console.warn('productPhotos gagal:', error);
+      }
+
+      if (fotoPenuhOk) {
+        alert("✅ Produk berhasil ditambahkan!");
+      } else {
+        alert("⚠️ Produk sudah MASUK ETALASE, tapi FOTO PENUH gagal disimpan (" + fotoErr + ").\n\nPerbaikan:\n1. Firebase Console → Realtime Database → Rules.\n2. Ganti dengan isi file RTDB-RULES.json (harus ada blok \"productPhotos\") → Publish.\n3. Lalu di Admin Panel: buka produk ini lewat tombol Edit → pilih ulang fotonya → 💾 Simpan Perubahan.");
+      }
+      ['p-nama','p-harga','p-hargaCoret','p-rating','p-terjual','p-stok','p-desc'].forEach(id => document.getElementById(id).value = '');
+      document.getElementById('p-cod').checked = false;
+      addThumbs = []; addFulls = [];
+      renderAddChips();
     }
 
     // FUNGSI HAPUS PRODUK
@@ -241,6 +268,9 @@
           document.getElementById('edit-terjual').value = p.terjual || '';
           document.getElementById('edit-stok').value = p.stok || '';
           document.getElementById('edit-cod').checked = p.cod === true;
+          const kat = p.kategori === 'makanan' ? 'makanan' : 'minuman';
+          const radioKat = document.querySelector('input[name="edit-kat"][value="' + kat + '"]');
+          if (radioKat) radioKat.checked = true;
 
           document.getElementById('edit-desc').value = p.desc || '';
 
@@ -277,16 +307,33 @@
         terjual: document.getElementById('edit-terjual').value.trim(),
         stok: document.getElementById('edit-stok').value.trim(),
         cod: document.getElementById('edit-cod').checked,
+        kategori: document.querySelector('input[name="edit-kat"]:checked')?.value || 'minuman',
         gambar: editThumbs,
         desc: document.getElementById('edit-desc').value
       };
 
       try {
         await update(ref(rtdb, "products/" + id), dataBaru);
+      } catch (error) {
+        alert("Gagal update: " + error.message);
+        return;
+      }
+
+      let fotoPenuhOk = true, fotoErr = '';
+      try {
         await set(ref(rtdb, "productPhotos/" + id), editFulls);
+      } catch (error) {
+        fotoPenuhOk = false;
+        fotoErr = error?.message || 'PERMISSION_DENIED';
+        console.warn('productPhotos gagal:', error);
+      }
+
+      if (fotoPenuhOk) {
         alert("Produk berhasil diupdate!");
         batalEdit();
-      } catch (error) { alert("Gagal update: " + error.message); }
+      } else {
+        alert("⚠️ Data produk tersimpan, tapi FOTO PENUH gagal (" + fotoErr + ").\n\nGanti Rules dengan isi file RTDB-RULES.json (harus ada blok \"productPhotos\") di Firebase Console → Publish, lalu klik 💾 Simpan Perubahan lagi.");
+      }
     }
 
     // FUNGSI BATAL EDIT
@@ -378,7 +425,7 @@
                   <img src="${esc(thumb)}" class="admin-product-thumb" alt="Thumb" onerror="this.style.visibility='hidden'">
                   <div class="admin-product-info">
                     <strong>${esc(p.nama)}</strong>
-                    <small>${esc(p.harga)} | Stok: ${esc(p.stok || 0)}</small>
+                    <small>${esc(p.harga)} | ${p.kategori === 'makanan' ? '🍚 Makanan' : p.kategori === 'minuman' ? '🥤 Minuman' : '⚠️ tanpa kategori'} | Stok: ${esc(p.stok || 0)}</small>
                   </div>
                   <div class="admin-btn-action">
                     <button class="btn-edit" onclick="bukaFormEdit('${esc(p.id)}')">Edit</button>
@@ -411,12 +458,17 @@
     <input type="password" id="password" placeholder="Password" required>
     <button onclick="loginAdmin()">Login</button>
     <button class="link-btn" onclick="lupaPassword()">🔑 Lupa Password?</button>
+    <a class="btn-beranda" href="index.html">🏠 Kembali ke Beranda</a>
   </div>
 
   <!-- DASHBOARD ADMIN -->
   <div class="container" id="dashboard" style="display:none;">
     <h2>Dashboard Admin</h2>
     <p class="info">Login sebagai: <strong id="user-email"></strong></p>
+    <div class="top-actions">
+      <a href="index.html" class="btn-top">🏠 Kembali ke Beranda</a>
+      <button type="button" class="btn-top" onclick="logoutAdmin()">🚪 Logout</button>
+    </div>
 
     <h3>Tambah Produk Baru</h3>
     <input type="text" id="p-nama" placeholder="Nama Produk (contoh: Kopi Robusta Gondrong)">
@@ -425,6 +477,11 @@
     <input type="text" id="p-rating" placeholder="Rating (4.9)">
     <input type="text" id="p-terjual" placeholder="Terjual (25)">
     <input type="text" id="p-stok" placeholder="Stok (50)">
+    <div class="kat-row">
+      <span style="font-weight:600;">Kategori:</span>
+      <label><input type="radio" name="p-kat" value="minuman" checked> 🥤 Minuman</label>
+      <label><input type="radio" name="p-kat" value="makanan"> 🍚 Makanan</label>
+    </div>
     <label style="display:flex; align-items:center; gap:8px; margin:8px 0; font-size:14px;">
     <input type="checkbox" id="p-cod" style="width:auto;"> Tersedia COD
     </label>
@@ -460,6 +517,11 @@
       <input type="text" id="edit-rating" placeholder="Rating">
       <input type="text" id="edit-terjual" placeholder="Terjual">
       <input type="text" id="edit-stok" placeholder="Stok">
+      <div class="kat-row">
+        <span style="font-weight:600;">Kategori:</span>
+        <label><input type="radio" name="edit-kat" value="minuman"> 🥤 Minuman</label>
+        <label><input type="radio" name="edit-kat" value="makanan"> 🍚 Makanan</label>
+      </div>
       <label style="display:flex; align-items:center; gap:8px; margin:8px 0; font-size:14px;">
         <input type="checkbox" id="edit-cod" style="width:auto;"> Tersedia COD
       </label>
@@ -471,8 +533,6 @@
       <button onclick="simpanEdit()" style="background:#2e7d32; margin-bottom:8px;">💾 Simpan Perubahan</button>
       <button onclick="batalEdit()" style="background:#8b7d6f;">Batal</button>
     </div>
-
-    <button class="btn-logout" onclick="logoutAdmin()">Logout</button>
   </div>
 
 </body>

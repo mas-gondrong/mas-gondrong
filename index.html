@@ -146,6 +146,10 @@
     .section { max-width: 1000px; margin: 34px auto 0; padding: 0 14px; }
     .section-title { font-size: 19px; margin: 0 0 4px; }
     .section-sub { font-size: 13px; color: var(--muted); margin: 0 0 16px; }
+    .kategori { margin-bottom: 28px; }
+    .kategori:last-child { margin-bottom: 0; }
+    .kat-title { font-size: 17px; margin: 0 0 10px; display: flex; align-items: baseline; gap: 8px; }
+    .kat-count { font-size: 13px; color: var(--muted); font-weight: 500; }
 
     /* ====== TOOLBAR CARI & URUTKAN ====== */
     .toolbar { display: flex; gap: 10px; margin-bottom: 16px; }
@@ -471,12 +475,27 @@
         <option value="rating">Rating tertinggi</option>
       </select>
     </div>
-    <div class="grid" id="produkGrid">
-      <!-- Kerangka loading (skeleton) -->
-      <div class="sk-card"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div></div>
-      <div class="sk-card"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div></div>
-      <div class="sk-card"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div></div>
-      <div class="sk-card"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div></div>
+    <div id="etalaseState" style="display:none;"></div>
+    <div id="etalaseGrids">
+      <div class="kategori" id="blokMakanan">
+        <h2 class="kat-title">🍚 Makanan <span class="kat-count" id="cntM"></span></h2>
+        <div class="grid" id="gridMakanan">
+          <div class="sk-card"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div></div>
+          <div class="sk-card"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div></div>
+        </div>
+      </div>
+      <div class="kategori" id="blokMinuman">
+        <h2 class="kat-title">🥤 Minuman <span class="kat-count" id="cntN"></span></h2>
+        <div class="grid" id="gridMinuman">
+          <div class="sk-card"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div></div>
+          <div class="sk-card"><div class="sk-img"></div><div class="sk-line"></div><div class="sk-line short"></div></div>
+        </div>
+      </div>
+      <div class="kategori" id="blokLain" hidden>
+        <h2 class="kat-title">🛍️ Produk Lainnya</h2>
+        <p class="section-sub">Produk ini belum diberi kategori — admin bisa atur lewat tombol Edit di Admin Panel.</p>
+        <div class="grid" id="gridLain"></div>
+      </div>
     </div>
   </section>
 
@@ -603,6 +622,7 @@
         terjual: String(pick(p, ['terjual', 'sold'])),
         stok: String(pick(p, ['stok', 'stock'])),
         cod: p.cod === true || p.cod === 'true' || p.cod === 1,
+        kategori: String(pick(p, ['kategori', 'category'])).toLowerCase().trim(),
         desc: String(pick(p, ['desc', 'deskripsi', 'description'])),
         gambar,
         createdAt: toMs(p.createdAt ?? p.timestamp ?? p.dibuat ?? 0)
@@ -637,24 +657,18 @@
       if (sort === 'murah') view.sort((a, b) => (price(a) || Infinity) - (price(b) || Infinity));
       if (sort === 'mahal') view.sort((a, b) => (price(b) || 0) - (price(a) || 0));
       if (sort === 'rating') view.sort((a, b) => (parseFloat(b.rating) || 0) - (parseFloat(a.rating) || 0));
-      renderGrid();
+      renderEtalase();
     }
 
     function stateBox(emoji, title, text, btnHtml = '') {
       return `<div class="state-box"><div class="emoji">${emoji}</div><h3>${title}</h3><p>${text}</p>${btnHtml}</div>`;
     }
 
-    function renderGrid() {
-      const grid = $('produkGrid');
-      if (!view.length && !PRODUCTS.length) {
-        grid.innerHTML = stateBox('📦', 'Belum ada produk', 'Produk akan tampil di sini setelah ditambahkan lewat Admin Panel.');
-        return;
-      }
-      if (!view.length) {
-        grid.innerHTML = stateBox('🔍', 'Tidak ada yang cocok', 'Coba kata kunci lain, Bos.');
-        return;
-      }
-      grid.innerHTML = view.map(p => {
+    function hideBlokProduk() {
+      ['blokMakanan', 'blokMinuman', 'blokLain'].forEach(id => $(id).hidden = true);
+    }
+
+    function cardHtml(p) {
         const disc = discountPct(p);
         const img = p.gambar[0] || '';
         return `
@@ -677,12 +691,42 @@
             </div>
           </div>
         </article>`;
-      }).join('');
+    }
+
+    function renderEtalase() {
+      const state = $('etalaseState');
+      if (!PRODUCTS.length) {
+        hideBlokProduk();
+        state.style.display = 'block';
+        state.innerHTML = stateBox('📦', 'Belum ada produk', 'Produk akan tampil di sini setelah ditambahkan lewat Admin Panel.');
+        return;
+      }
+      if (!view.length) {
+        hideBlokProduk();
+        state.style.display = 'block';
+        state.innerHTML = stateBox('🔍', 'Tidak ada yang cocok', 'Coba kata kunci lain, Bos.');
+        return;
+      }
+      state.style.display = 'none';
+      const listM = view.filter(p => p.kategori === 'makanan');
+      const listN = view.filter(p => p.kategori === 'minuman');
+      const listL = view.filter(p => p.kategori !== 'makanan' && p.kategori !== 'minuman');
+      $('gridMakanan').innerHTML = listM.map(cardHtml).join('');
+      $('blokMakanan').hidden = !listM.length;
+      $('cntM').textContent = listM.length ? `· ${listM.length} produk` : '';
+      $('gridMinuman').innerHTML = listN.map(cardHtml).join('');
+      $('blokMinuman').hidden = !listN.length;
+      $('cntN').textContent = listN.length ? `· ${listN.length} produk` : '';
+      $('gridLain').innerHTML = listL.map(cardHtml).join('');
+      $('blokLain').hidden = !listL.length;
     }
 
     function renderError(err) {
       console.error('Gagal memuat produk:', err);
-      $('produkGrid').innerHTML = stateBox('⚠️', 'Gagal memuat produk',
+      hideBlokProduk();
+      const state = $('etalaseState');
+      state.style.display = 'block';
+      state.innerHTML = stateBox('⚠️', 'Gagal memuat produk',
         'Koneksi ke database toko bermasalah. Periksa internet lalu coba lagi.<br><small>' + esc(err && err.message ? err.message : err) + '</small>',
         '<button class="btn btn-brand" onclick="location.reload()">Coba Lagi</button>');
     }
@@ -694,10 +738,10 @@
 
     if (DEMO) {
       PRODUCTS = [
-        { id: 'demo1', nama: 'Kopi Robusta Gondrong 200gr', harga: 'Rp 15.000', hargaCoret: 'Rp 20.000', rating: '4.9', terjual: '128', stok: '50', cod: true, desc: 'Kopi robusta asli Batam, disangrai medium. Aromatis, tidak asam, cocok buat teman kerja.\n\nBisa giling halus/sedang/kasar, tulis di catatan ya Bos!', gambar: [demoSvg('☕', '#c8956c')], createdAt: Date.now() },
-        { id: 'demo2', nama: 'Teh Obeng Viral Batam', harga: 'Rp 7.000', hargaCoret: '', rating: '5.0', terjual: '312', stok: '100', cod: true, desc: 'Es teh obeng khas Batam — manis, segar, dan bikin nagih. Dikirim dingin!', gambar: [demoSvg('🧋', '#7fae7a')], createdAt: Date.now() - 86400000 },
-        { id: 'demo3', nama: 'Kopi Sachet Isi 10', harga: 'Rp 12.000', hargaCoret: 'Rp 15.000', rating: '4.8', terjual: '76', stok: '80', cod: false, desc: 'Praktis dibawa ke mana-mana. Satu kotak isi 10 sachet.', gambar: [demoSvg('🥤', '#b08968')], createdAt: Date.now() - 172800000 },
-        { id: 'demo4', nama: 'Gula Aren Cair 250ml', harga: 'Rp 18.000', hargaCoret: '', rating: '4.7', terjual: '45', stok: '30', cod: true, desc: 'Pemanis alami untuk kopi & teh. Tahan simpan 6 bulan.', gambar: [demoSvg('🍯', '#dda15e')], createdAt: Date.now() - 259200000 }
+        { id: 'demo1', nama: 'Kopi Robusta Gondrong 200gr', kategori: 'minuman', harga: 'Rp 15.000', hargaCoret: 'Rp 20.000', rating: '4.9', terjual: '128', stok: '50', cod: true, desc: 'Kopi robusta asli Batam, disangrai medium. Aromatis, tidak asam, cocok buat teman kerja.\n\nBisa giling halus/sedang/kasar, tulis di catatan ya Bos!', gambar: [demoSvg('☕', '#c8956c')], createdAt: Date.now() },
+        { id: 'demo2', nama: 'Teh Obeng Viral Batam', kategori: 'minuman', harga: 'Rp 7.000', hargaCoret: '', rating: '5.0', terjual: '312', stok: '100', cod: true, desc: 'Es teh obeng khas Batam — manis, segar, dan bikin nagih. Dikirim dingin!', gambar: [demoSvg('🧋', '#7fae7a')], createdAt: Date.now() - 86400000 },
+        { id: 'demo3', nama: 'Roti Bakar Cokelat Gondrong', kategori: 'makanan', harga: 'Rp 10.000', hargaCoret: 'Rp 13.000', rating: '4.8', terjual: '96', stok: '25', cod: true, desc: 'Roti bakar tebal dengan lelehan cokelat lumer. Pas buat teman kopi sore.', gambar: [demoSvg('🍞', '#c98d5f')], createdAt: Date.now() - 172800000 },
+        { id: 'demo4', nama: 'Pisang Goreng Krispi (5 pcs)', kategori: 'makanan', harga: 'Rp 8.000', hargaCoret: '', rating: '4.7', terjual: '210', stok: '40', cod: true, desc: 'Pisang goreng kriuk di luar, lembut di dalam. Diantar masih hangat!', gambar: [demoSvg('🍌', '#d9b44a')], createdAt: Date.now() - 259200000 }
       ].map(p => normalize(p.id, p));
       applyFilters();
     } else {
@@ -718,8 +762,8 @@
     $('searchInput').addEventListener('input', applyFilters);
     $('sortSelect').addEventListener('change', applyFilters);
 
-    // Klik kartu produk (delegasi event)
-    $('produkGrid').addEventListener('click', (e) => {
+    // Klik kartu produk (delegasi event, berlaku utk semua blok etalase)
+    $('etalaseGrids').addEventListener('click', (e) => {
       const act = e.target.closest('[data-act]');
       if (!act) return;
       const card = e.target.closest('.card');
