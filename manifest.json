@@ -5,7 +5,7 @@
   "start_url": "https://mas-gondrong.github.io/mas-gondrong/",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#0052cc",
+  "theme_color": "#4e342e",
   "icons": [
     {
       "src": "logo-192.png",

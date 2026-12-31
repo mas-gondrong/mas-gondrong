@@ -75,12 +75,13 @@
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
-    import { getFirestore, doc, getDoc, collection, addDoc, query, onSnapshot, orderBy } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+    import { getDatabase, ref, get, onValue, push } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
 
     // === PASTE KONFIGURASI FIREBASE KAMU DI SINI ===
     const firebaseConfig = {
   apiKey: "AIzaSyCtzYShY70eQGLNUnoQCi91uy7aMuFsYsc",
   authDomain: "mas-gondrong.firebaseapp.com",
+  databaseURL: "https://mas-gondrong-default-rtdb.asia-southeast1.firebasedatabase.app",
   projectId: "mas-gondrong",
   storageBucket: "mas-gondrong.firebasestorage.app",
   messagingSenderId: "191854522046",
@@ -88,7 +89,7 @@
 };
 
     const app = initializeApp(firebaseConfig);
-    const db = getFirestore(app);
+    const rtdb = getDatabase(app); // Data produk & ulasan kini dari Realtime Database
 
     // GANTI DENGAN NOMOR WA BOS (Nomor asli, tanpa tanda + atau 0 di depan)
     const nomorWA = "6285765850084"; 
@@ -106,11 +107,10 @@
       }
 
       try {
-        const docRef = doc(db, "products", productId);
-        const docSnap = await getDoc(docRef);
+        const snap = await get(ref(rtdb, "products/" + productId));
 
-        if (docSnap.exists()) {
-          const p = docSnap.data();
+        if (snap.exists()) {
+          const p = snap.val();
           document.title = p.nama + " - Mas Gondrong";
           
           // Buat Link WA Otomatis
@@ -262,8 +262,8 @@
       btnKirim.disabled = true;
 
       try {
-        await addDoc(collection(db, "products", productId, "reviews"), {
-          name: name, rating: parseInt(rating), text: text, createdAt: new Date()
+        await push(ref(rtdb, "products/" + productId + "/reviews"), {
+          name: name, rating: parseInt(rating), text: text, createdAt: Date.now()
         });
         alert("Ulasan berhasil dikirim! Terima kasih.");
         document.getElementById('review-name').value = '';
@@ -281,16 +281,18 @@
       const reviewList = document.getElementById('review-list');
       reviewList.innerHTML = '<p style="font-size:14px; color:#999;">Memuat ulasan...</p>';
 
-      const q = query(collection(db, "products", productId, "reviews"), orderBy("createdAt", "desc"));
-      
-      onSnapshot(q, (snapshot) => {
-        if (snapshot.empty) {
+      const reviewsRef = ref(rtdb, "products/" + productId + "/reviews");
+
+      onValue(reviewsRef, (snap) => {
+        const data = snap.val();
+        const list = data ? Object.values(data).filter(r => r && typeof r === 'object') : [];
+        list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        if (!list.length) {
           reviewList.innerHTML = '<p style="font-size:14px; color:#999;">Belum ada ulasan. Jadilah yang pertama!</p>';
           return;
         }
         reviewList.innerHTML = '';
-        snapshot.forEach((doc) => {
-          const r = doc.data();
+        list.forEach((r) => {
           let stars = '';
           for(let i=1; i<=5; i++) { stars += i <= r.rating ? '⭐' : '✩'; }
           reviewList.innerHTML += `

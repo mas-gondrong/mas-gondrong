@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mas-gondrong-v58';
+const CACHE_NAME = 'mas-gondrong-v59';
 const urlsToCache = [
   'index.html',
   'admin.html',
@@ -10,6 +10,15 @@ self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
       .then(cache => cache.addAll(urlsToCache))
+  );
+});
+
+// Hapus cache versi lama supaya semua pengunjung dapat tampilan terbaru
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys().then(keys =>
+      Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))
+    )
   );
 });
 
@@ -30,6 +39,7 @@ importScripts("https://www.gstatic.com/firebasejs/10.7.1/firebase-messaging.js")
 const firebaseConfig = {
   apiKey: "AIzaSyCtzYShY70eQGLNUnoQCi91uy7aMuFsYsc",
   authDomain: "mas-gondrong.firebaseapp.com",
+  databaseURL: "https://mas-gondrong-default-rtdb.asia-southeast1.firebasedatabase.app",
   projectId: "mas-gondrong",
   storageBucket: "mas-gondrong.firebasestorage.app",
   messagingSenderId: "191854522046",
