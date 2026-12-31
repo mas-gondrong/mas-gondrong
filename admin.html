@@ -33,12 +33,19 @@
     .err-note { background: #fdecea; color: #b3261e; border-radius: 10px; padding: 10px 14px; font-size: 13px; line-height: 1.5; }
     .link-btn { background: none; border: none; color: #6f4e37; font-weight: 600; font-size: 13.5px; text-decoration: underline; cursor: pointer; width: 100%; margin-top: 10px; padding: 6px; }
     .link-btn:hover { color: #543c2a; }
+    .foto-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
+    .foto-chip { position: relative; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; border: 1.5px solid #ece4da; background: #f7f3ee; }
+    .foto-chip img { width: 100%; height: 100%; object-fit: cover; }
+    .foto-chip .x { position: absolute; top: 0; right: 0; width: 20px; height: 20px; background: rgba(220,53,69,.92); color: #fff; border: none; font-size: 13px; line-height: 1; cursor: pointer; border-radius: 0 0 0 8px; padding: 0; }
+    .btn-foto { background: #fff; color: #6f4e37; border: 1.5px dashed #b59a83; font-size: 14px; font-weight: 600; }
+    .btn-foto:hover { background: #f7f3ee; }
+    .foto-status { font-size: 12.5px; color: #8b7d6f; margin: 6px 0 8px; line-height: 1.4; }
   </style>
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
     import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
-    import { getDatabase, ref, get, onValue, push, update, remove, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+    import { getDatabase, ref, get, onValue, push, update, remove, set, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
 
     // === KONFIGURASI FIREBASE ===
     const firebaseConfig = {
@@ -56,8 +63,86 @@
     const rtdb = getDatabase(app);
 
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const splitGambar = (raw) => String(raw || '').split(/[\s,]+/).filter(x => x.trim() !== '');
     const toMs = (v) => typeof v === 'number' ? v : (v ? Date.parse(v) || 0 : 0);
+
+    // ==== FOTO DARI HP: PILIH -> KOMPRES OTOMATIS -> SIMPAN (THUMB + FOTO PENUH) ====
+    const THUMB_MAX = 320, THUMB_Q = 0.6;   // thumb kecil utk etalase (biar cepat dimuat)
+    const FULL_MAX = 1000, FULL_Q = 0.75;   // foto utk halaman detail
+
+    function bacaGambarFile(file) {
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Foto tidak bisa dibaca')); };
+        img.src = url;
+      });
+    }
+
+    async function kompresFoto(file, maxSide, quality) {
+      const img = await bacaGambarFile(file);
+      const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = Math.max(1, Math.round(img.naturalHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      return canvas.toDataURL('image/jpeg', quality);
+    }
+
+    const ukuranKb = (arr) => Math.round(arr.reduce((s, d) => s + d.length * 0.75, 0) / 1024);
+
+    let addThumbs = [], addFulls = [];                    // form Tambah Produk
+    let editId = null, editThumbs = [], editFulls = [];   // form Edit
+
+    function chipsHtml(arr) {
+      return arr.map((src, i) =>
+        `<div class="foto-chip"><img src="${esc(src)}" alt="Foto ${i + 1}"><button type="button" class="x" data-i="${i}" aria-label="Hapus foto ${i + 1}">×</button></div>`
+      ).join('');
+    }
+    function renderAddChips() {
+      document.getElementById('p-chips').innerHTML = chipsHtml(addThumbs);
+      document.getElementById('p-foto-status').textContent = addThumbs.length
+        ? `✅ ${addThumbs.length} foto siap (±${ukuranKb(addFulls)} KB, sudah dikompres).`
+        : 'Belum ada foto — minimal 1 foto wajib. Klik “📷 Pilih Foto”.';
+    }
+    function renderEditChips() {
+      document.getElementById('edit-chips').innerHTML = chipsHtml(editThumbs);
+      document.getElementById('edit-foto-status').textContent = editThumbs.length
+        ? `✅ ${editThumbs.length} foto terpasang (±${ukuranKb(editFulls)} KB). Hapus dengan ×, tambah dengan tombol di bawah.`
+        : 'Belum ada foto — minimal 1 foto wajib.';
+    }
+    function pasangChipBox(boxId) {
+      document.getElementById(boxId).addEventListener('click', (e) => {
+        const x = e.target.closest('.x');
+        if (!x) return;
+        const i = parseInt(x.dataset.i, 10);
+        if (boxId === 'p-chips') { addThumbs.splice(i, 1); addFulls.splice(i, 1); renderAddChips(); }
+        else { editThumbs.splice(i, 1); editFulls.splice(i, 1); renderEditChips(); }
+      });
+    }
+    pasangChipBox('p-chips');
+    pasangChipBox('edit-chips');
+
+    async function ambilFotoKe(form, files) {
+      const st = document.getElementById(form + '-foto-status');
+      const list = Array.from(files).filter(f => f.type && f.type.startsWith('image/'));
+      if (!list.length) { st.textContent = 'File yang dipilih bukan foto (harus JPG/PNG dll).'; return; }
+      st.textContent = '⏳ Memproses ' + list.length + ' foto...';
+      try {
+        for (const f of list) {
+          const thumb = await kompresFoto(f, THUMB_MAX, THUMB_Q);
+          const full = await kompresFoto(f, FULL_MAX, FULL_Q);
+          if (form === 'p') { addThumbs.push(thumb); addFulls.push(full); }
+          else { editThumbs.push(thumb); editFulls.push(full); }
+        }
+      } catch (err) {
+        st.textContent = 'Gagal memproses foto: ' + err.message;
+      }
+      if (form === 'p') renderAddChips(); else renderEditChips();
+    }
+    document.getElementById('p-foto').addEventListener('change', (e) => { ambilFotoKe('p', e.target.files); e.target.value = ''; });
+    document.getElementById('edit-foto').addEventListener('change', (e) => { ambilFotoKe('edit', e.target.files); e.target.value = ''; });
 
     // FUNGSI LOGIN & LOGOUT (Firebase Auth — tidak berubah)
     window.loginAdmin = function() {
@@ -95,7 +180,7 @@
     }
 
     // FUNGSI TAMBAH PRODUK -> REALTIME DATABASE
-    window.tambahProduk = function() {
+    window.tambahProduk = async function() {
       const nama = document.getElementById('p-nama').value.trim();
       const harga = document.getElementById('p-harga').value.trim();
       const hargaCoret = document.getElementById('p-hargaCoret').value.trim();
@@ -103,28 +188,42 @@
       const terjual = document.getElementById('p-terjual').value.trim();
       const stok = document.getElementById('p-stok').value.trim();
       const cod = document.getElementById('p-cod').checked;
-      const gambar = splitGambar(document.getElementById('p-gambar').value);
       const desc = document.getElementById('p-desc').value;
 
-      if(!nama || !harga || !gambar.length) {
-        alert("Kolom wajib diisi! (Nama, Harga, dan minimal 1 Link Foto)");
+      if(!nama || !harga) {
+        alert("Nama dan Harga wajib diisi!");
+        return;
+      }
+      if(!addThumbs.length) {
+        alert("Pilih minimal 1 foto produk dulu ya (📷 Pilih Foto).");
         return;
       }
 
-      push(ref(rtdb, "products"), {
-        nama: nama, harga: harga, hargaCoret: hargaCoret, rating: rating, terjual: terjual,
-        stok: stok, cod: cod, gambar: gambar, desc: desc, createdAt: serverTimestamp()
-      }).then(() => {
+      try {
+        const produkBaru = push(ref(rtdb, "products"));
+        await set(produkBaru, {
+          nama: nama, harga: harga, hargaCoret: hargaCoret, rating: rating, terjual: terjual,
+          stok: stok, cod: cod, gambar: addThumbs, desc: desc, createdAt: serverTimestamp()
+        });
+        // Foto ukuran penuh disimpan di node terpisah supaya etalase tetap cepat
+        await set(ref(rtdb, "productPhotos/" + produkBaru.key), addFulls);
         alert("Produk berhasil ditambahkan!");
-        ['p-nama','p-harga','p-hargaCoret','p-rating','p-terjual','p-stok','p-gambar','p-desc'].forEach(id => document.getElementById(id).value = '');
+        ['p-nama','p-harga','p-hargaCoret','p-rating','p-terjual','p-stok','p-desc'].forEach(id => document.getElementById(id).value = '');
         document.getElementById('p-cod').checked = false;
-      }).catch((error) => alert("Gagal: " + error.message + "\n\nPastikan rules RTDB mengizinkan tulis produk untuk admin yang login (auth != null)."));
+        addThumbs = []; addFulls = [];
+        renderAddChips();
+      } catch (error) {
+        alert("Gagal: " + error.message + "\n\nPastikan rules RTDB mengizinkan tulis untuk admin yang login (auth != null) pada /products dan /productPhotos.");
+      }
     }
 
     // FUNGSI HAPUS PRODUK
     window.hapusProduk = function(id) {
       if(confirm("Yakin mau hapus produk ini?")) {
-        remove(ref(rtdb, "products/" + id)).catch(err => alert("Gagal hapus: " + err.message));
+        Promise.all([
+          remove(ref(rtdb, "products/" + id)),
+          remove(ref(rtdb, "productPhotos/" + id)).catch(() => {})
+        ]).catch(err => alert("Gagal hapus: " + err.message));
       }
     }
 
@@ -143,9 +242,22 @@
           document.getElementById('edit-stok').value = p.stok || '';
           document.getElementById('edit-cod').checked = p.cod === true;
 
-          const gambarStr = Array.isArray(p.gambar) ? p.gambar.join(' ') : (typeof p.gambar === 'object' && p.gambar ? Object.values(p.gambar).join(' ') : (p.gambar || ''));
-          document.getElementById('edit-gambar').value = gambarStr;
           document.getElementById('edit-desc').value = p.desc || '';
+
+          // Foto lama: thumb ada di produk, foto penuh di productPhotos (kalau tidak ada, pakai gambar produk)
+          editId = id;
+          editThumbs = Array.isArray(p.gambar) ? p.gambar.filter(Boolean).slice()
+            : (typeof p.gambar === 'object' && p.gambar ? Object.values(p.gambar).filter(Boolean)
+            : [p.gambar].filter(Boolean));
+          let fulls = null;
+          try {
+            const ps = await get(ref(rtdb, "productPhotos/" + id));
+            fulls = ps.exists() ? ps.val() : null;
+          } catch (e) { fulls = null; }
+          editFulls = Array.isArray(fulls) ? fulls.filter(Boolean).slice()
+            : (typeof fulls === 'object' && fulls ? Object.values(fulls).filter(Boolean)
+            : editThumbs.slice());
+          renderEditChips();
 
           document.getElementById('edit-form-container').style.display = 'block';
           document.getElementById('edit-form-container').scrollIntoView({behavior: 'smooth'});
@@ -156,6 +268,7 @@
     // FUNGSI SIMPAN EDIT
     window.simpanEdit = async function() {
       const id = document.getElementById('edit-id').value;
+      if (!editThumbs.length) { alert("Minimal harus ada 1 foto produk."); return; }
       const dataBaru = {
         nama: document.getElementById('edit-nama').value.trim(),
         harga: document.getElementById('edit-harga').value.trim(),
@@ -164,12 +277,13 @@
         terjual: document.getElementById('edit-terjual').value.trim(),
         stok: document.getElementById('edit-stok').value.trim(),
         cod: document.getElementById('edit-cod').checked,
-        gambar: splitGambar(document.getElementById('edit-gambar').value),
+        gambar: editThumbs,
         desc: document.getElementById('edit-desc').value
       };
 
       try {
         await update(ref(rtdb, "products/" + id), dataBaru);
+        await set(ref(rtdb, "productPhotos/" + id), editFulls);
         alert("Produk berhasil diupdate!");
         batalEdit();
       } catch (error) { alert("Gagal update: " + error.message); }
@@ -314,7 +428,10 @@
     <label style="display:flex; align-items:center; gap:8px; margin:8px 0; font-size:14px;">
     <input type="checkbox" id="p-cod" style="width:auto;"> Tersedia COD
     </label>
-    <input type="text" id="p-gambar" placeholder="Link Foto (pisah spasi untuk banyak foto)">
+    <div class="foto-chips" id="p-chips"></div>
+    <button type="button" class="btn-foto" onclick="document.getElementById('p-foto').click()">📷 Pilih Foto (galeri/kamera HP)</button>
+    <input type="file" id="p-foto" accept="image/*" multiple style="display:none">
+    <div class="foto-status" id="p-foto-status">Belum ada foto — minimal 1 foto wajib. Klik “📷 Pilih Foto”.</div>
     <textarea id="p-desc" placeholder="Deskripsi Produk" rows="4"></textarea>
     <button onclick="tambahProduk()">+ Tambah Produk</button>
 
@@ -346,7 +463,10 @@
       <label style="display:flex; align-items:center; gap:8px; margin:8px 0; font-size:14px;">
         <input type="checkbox" id="edit-cod" style="width:auto;"> Tersedia COD
       </label>
-      <input type="text" id="edit-gambar" placeholder="Link Foto">
+      <div class="foto-chips" id="edit-chips"></div>
+      <button type="button" class="btn-foto" onclick="document.getElementById('edit-foto').click()">📷 Pilih / Tambah Foto</button>
+      <input type="file" id="edit-foto" accept="image/*" multiple style="display:none">
+      <div class="foto-status" id="edit-foto-status"></div>
       <textarea id="edit-desc" placeholder="Deskripsi" rows="4"></textarea>
       <button onclick="simpanEdit()" style="background:#2e7d32; margin-bottom:8px;">💾 Simpan Perubahan</button>
       <button onclick="batalEdit()" style="background:#8b7d6f;">Batal</button>

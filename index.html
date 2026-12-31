@@ -848,6 +848,7 @@
       backdrop.classList.remove('show');
       document.body.classList.remove('locked');
       if (unsubReviews) { unsubReviews(); unsubReviews = null; }
+      if (unsubPhotos) { unsubPhotos(); unsubPhotos = null; }
     }
     backdrop.addEventListener('click', closePanels);
     $('btnCloseDrawer').addEventListener('click', closePanels);
@@ -857,6 +858,7 @@
     let current = null;
     let qtyModal = 1;
     let unsubReviews = null;
+    let unsubPhotos = null;
 
     function openModal(p) {
       current = p; qtyModal = 1;
@@ -938,6 +940,21 @@
           (snap) => renderReviews(snap.val()),
           () => { $('reviewList').innerHTML = '<p class="review-empty">Ulasan tidak tersedia.</p>'; }
         );
+        // Foto ukuran penuh dimuat hanya saat detail dibuka (etalase tetap cepat).
+        // Kalau node productPhotos tidak ada, galeri tetap memakai foto kartu.
+        if (!unsubPhotos) {
+          unsubPhotos = onValue(ref(rtdb, 'productPhotos/' + p.id), (snap) => {
+            const val = snap.val();
+            const fulls = Array.isArray(val) ? val.filter(Boolean)
+              : (val && typeof val === 'object' ? Object.values(val).filter(Boolean) : null);
+            if (fulls && fulls.length) {
+              const g = $('gallery');
+              if (g) g.innerHTML = fulls.map(u => `<img src="${esc(u)}" alt="${esc(current ? current.nama : '')}">`).join('');
+              const dots = $('dots');
+              if (dots && fulls.length > 1) dots.innerHTML = fulls.map((_, i) => `<span class="dot${i === 0 ? ' on' : ''}"></span>`).join('');
+            }
+          }, () => {});
+        }
       } else {
         renderReviews({
           r1: { name: 'Budi', rating: 5, text: 'Kopinya mantap, pengiriman cepat!', createdAt: Date.now() - 3600000 },

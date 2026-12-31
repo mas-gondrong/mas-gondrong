@@ -125,6 +125,16 @@
           } else if (typeof p.gambar === 'string') {
             images = p.gambar.split(' ').filter(link => link.trim() !== '');
           }
+          // Foto ukuran penuh ada di node terpisah (productPhotos);
+          // kalau tidak ada, galeri memakai gambar kartu (URL/thumb)
+          try {
+            const ps = await get(ref(rtdb, "productPhotos/" + productId));
+            const val = ps.val();
+            const fulls = Array.isArray(val) ? val.filter(Boolean)
+              : (val && typeof val === 'object' ? Object.values(val).filter(Boolean) : null);
+            if (fulls && fulls.length) images = fulls;
+          } catch (e) { /* fallback: pakai gambar kartu */ }
+
           currentImages = images;
 
           let galleryHTML = '';
