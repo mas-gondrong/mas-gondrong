@@ -14,7 +14,13 @@
   <meta name="description" content="Belanja online tanpa ribet di Batam. Kopi & produk pilihan, antar sampai alamat se-kota Batam, pesan gampang lewat WhatsApp.">
   <meta property="og:title" content="Mas Gondrong - Online Shopping Batam">
   <meta property="og:description" content="Antar sampai alamat se-kota Batam. Pesan gampang lewat WhatsApp.">
-  <meta property="og:image" content="masgondronglogo.jpg">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://mas-gondrong.github.io/mas-gondrong/">
+  <meta property="og:image" content="https://mas-gondrong.github.io/mas-gondrong/og-image.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Mas Gondrong - Online Shopping Batam">
+  <meta name="twitter:description" content="Antar sampai alamat se-kota Batam. Pesan gampang lewat WhatsApp.">
+  <meta name="twitter:image" content="https://mas-gondrong.github.io/mas-gondrong/og-image.jpg">
 
   <style>
     /* ====== DESAIN DASAR (TEMA KOPI HANGAT) ====== */    :root {
@@ -393,6 +399,17 @@
     .sheet-foot .btn-add-big { flex: 1; min-width: 130px; padding: 12px 10px; font-size: 13.5px; }
     .sheet-foot .btn-wa { padding: 12px 16px; font-size: 13.5px; }
 
+    /* ====== TOMBOL LIHAT ULASAN + POPUP SEMUA ULASAN ====== */
+    .etalase-more { text-align: center; margin-top: 4px; }
+    .sheet-reviews { width: min(560px, 100%); }
+    .rv-total { font-size: 13px; color: var(--muted); font-weight: 500; }
+    .rv-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; }
+    .rv-meta small { color: var(--muted); font-size: 11px; }
+    .rv-product-btn {
+      background: none; border: 0; color: var(--brand); font-weight: 700; font-size: 12px;
+      cursor: pointer; padding: 2px 0; text-decoration: underline; font-family: inherit;
+    }
+
     /* ====== TOMBOL INSTALL MELAYANG ====== */
     .fab-install {
       position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom));
@@ -545,6 +562,9 @@
         <div class="grid" id="gridLain"></div>
       </div>
     </div>
+    <div class="etalase-more">
+      <button class="btn btn-outline" id="btnAllReviews">💬 Lihat Ulasan Pembeli</button>
+    </div>
   </section>
 
   <!-- ====== VIDEO PROMO ====== -->
@@ -637,6 +657,17 @@
     </div>
   </div>
 
+  <!-- Semua ulasan pembeli (dikumpulkan dari semua produk) -->
+  <div class="modal" id="reviewsModal" role="dialog" aria-modal="true" aria-label="Semua ulasan pembeli">
+    <div class="sheet sheet-reviews">
+      <div class="sheet-head">
+        <h2>💬 Ulasan Pembeli <span class="rv-total" id="rvTotal"></span></h2>
+        <button class="close-btn" id="btnCloseReviews" aria-label="Tutup">×</button>
+      </div>
+      <div class="sheet-body" id="allReviewsBody"><p class="review-empty">Memuat ulasan...</p></div>
+    </div>
+  </div>
+
   <!-- Tombol install melayang (fixed, tidak ikut scroll) -->
   <button class="fab-install" id="fabInstall">📥 Install App</button>
 
@@ -644,7 +675,7 @@
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
-    import { getDatabase, ref, onValue, push } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+    import { getDatabase, ref, get, onValue, push } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
     import { getFirestore, collection, addDoc } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
     import { getMessaging, getToken, onMessage } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-messaging.js";
 
@@ -965,6 +996,7 @@
       $('drawer').classList.remove('open');
       $('modal').classList.remove('open');
       $('shareModal').classList.remove('open');
+      $('reviewsModal').classList.remove('open');
       backdrop.classList.remove('show');
       document.body.classList.remove('locked');
       if (unsubReviews) { unsubReviews(); unsubReviews = null; }
@@ -1160,6 +1192,75 @@
     // ================= LINK WA LANGSUNG (HERO & JASA) =================
     $('heroWa').href = `https://wa.me/${CONFIG.waNumber}?text=${encodeURIComponent(`Halo ${CONFIG.storeName}! Saya mau tanya produk yang ada ya 🙂`)}`;
     $('jasaWa').href = `https://wa.me/${CONFIG.waNumber}?text=${encodeURIComponent('Halo Mas Gondrong, saya mau tanya-tanya soal jasa pembuatan website/aplikasi 💻')}`;
+
+    // ================= SEMUA ULASAN PEMBELI (DIKUMPULKAN DARI SEMUA PRODUK) =================
+    $('btnCloseReviews').addEventListener('click', closePanels);
+    $('btnAllReviews').addEventListener('click', openAllReviews);
+
+    function renderSemuaUlasan(semua) {
+      const body = $('allReviewsBody');
+      $('rvTotal').textContent = semua.length ? `· ${semua.length} ulasan` : '';
+      if (!semua.length) {
+        body.innerHTML = '<p class="review-empty">Belum ada ulasan. Ulasan pembeli pertama akan tampil di sini! ✨</p>';
+        return;
+      }
+      body.innerHTML = semua.map(r => {
+        let stars = '';
+        for (let i = 1; i <= 5; i++) stars += i <= (parseInt(r.rating, 10) || 0) ? '⭐' : '✩';
+        const tgl = toMs(r.createdAt) ? new Date(toMs(r.createdAt)).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+        return `<div class="review-item">
+          <div class="review-top">
+            <span>🙋 ${esc(r.name)}</span>
+            <span class="review-stars">${stars}</span>
+          </div>
+          <p class="review-text">${esc(r.text)}</p>
+          <div class="rv-meta">
+            <small>${tgl ? '📅 ' + tgl : ''}</small>
+            <button class="rv-product-btn" data-rvp="${esc(r.produkId)}">${esc(r.produk) || 'Produk'} →</button>
+          </div>
+        </div>`;
+      }).join('');
+    }
+
+    async function openAllReviews() {
+      const body = $('allReviewsBody');
+      $('rvTotal').textContent = '';
+      body.innerHTML = '<p class="review-empty">Memuat ulasan...</p>';
+      openPanel($('reviewsModal'));
+
+      if (DEMO) {
+        const demo = [
+          { name: 'Budi', rating: 5, text: 'Kopinya mantap, pengiriman cepat!', createdAt: Date.now() - 3600000, produkId: 'demo1' },
+          { name: 'Andi', rating: 5, text: 'Roti bakarnya cokelatnya banyakk, nagih!', createdAt: Date.now() - 172800000, produkId: 'demo3' },
+          { name: 'Sari', rating: 4, text: 'Teh obengnya segar, next order lagi.', createdAt: Date.now() - 86400000, produkId: 'demo2' }
+        ].map(r => ({ ...r, produk: (PRODUCTS.find(p => p.id === r.produkId) || {}).nama || 'Produk' }));
+        setTimeout(() => renderSemuaUlasan(demo), 400);
+        return;
+      }
+
+      try {
+        const hasil = await Promise.all(PRODUCTS.map(async (p) => {
+          try {
+            const snap = await get(ref(rtdb, `${CONFIG.productsPath}/${p.id}/reviews`));
+            const data = snap.val();
+            const list = data ? Object.values(Array.isArray(data) ? {} : data).filter(r => r && typeof r === 'object') : [];
+            return list.map(r => ({ ...r, produk: p.nama, produkId: p.id }));
+          } catch (e) { return []; } // satu produk gagal baca → lewati saja
+        }));
+        renderSemuaUlasan(hasil.flat().sort((a, b) => toMs(b.createdAt) - toMs(a.createdAt)));
+      } catch (err) {
+        console.error(err);
+        body.innerHTML = '<p class="review-empty">Gagal memuat ulasan. Periksa koneksi lalu coba lagi ya.</p>';
+      }
+    }
+
+    // Klik nama produk di daftar ulasan → buka detail produk itu
+    $('allReviewsBody').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-rvp]');
+      if (!btn) return;
+      const p = PRODUCTS.find(x => x.id === btn.dataset.rvp);
+      if (p) openModal(p);
+    });
 
     // ================= NOTIFIKASI PROMO (OPT-IN, TIDAK PAKSA) =================
     async function enableNotif() {
